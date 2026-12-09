@@ -19,7 +19,7 @@ The demo workflow takes an inbound lead through four agents: **intake**, **quali
 | No double effects | Booking IDs are derived from the run ID, so replaying a step cannot create a second booking. |
 | Retries and escalation | Transient failures and timeouts retry with backoff. When retries run out, the run escalates to a human. |
 | Guardrails | Input validation, prompt-injection blocking, a per-agent action allow-list, and a human approval gate on deals of $50,000 or more. |
-| Audit log | Append-only and hash-chained: each record's SHA-256 covers the previous record. Edited, deleted or reordered rows are detected. |
+| Audit log | Append-only and hash-chained: each record's SHA-256 covers the previous record. Edited, deleted or reordered rows are detected. An optional HMAC key stops forged rewrites, and an optional anchor catches records dropped from the end. The recorded demo run uses the plain SHA-256 chain. |
 | Metrics | Completion, escalation and booking rates, retries, p50/p95 time, and cost per completed workflow. |
 
 ## The recorded run
@@ -46,7 +46,7 @@ Latency and cost in the dashboard are modeled values.
 Requires Python 3.9 or newer. There are no dependencies.
 
 ```bash
-python3 -m unittest discover -s tests -v   # 11 tests, including real process-kill recovery
+python3 -m unittest discover -s tests -v   # 18 tests, including real process-kill recovery
 python3 run_demo.py                        # crash, restart, approve, verify, write out/trace.json
 ```
 
@@ -65,7 +65,7 @@ The suite covers the happy path, crash recovery by killing a real subprocess bot
 | Before hardening | 14 / 35 |
 | After hardening | 33 / 35 |
 
-Before, four malformed inputs crashed the engine outright and nine injection variants slipped past the screen. Hardening added Unicode and leetspeak normalization, base64 decode-and-scan, strict input schema checks, one bad lead never crashing a batch, an opt-in per-buyer exposure cap that catches split deals, an HMAC-keyed audit chain, and an anchor that detects dropped records.
+Before, four malformed inputs crashed the engine outright and eleven injection variants slipped past the screen. Hardening closed nine of those. It added Unicode and leetspeak normalization, base64 decode-and-scan, strict input schema checks, one bad lead never crashing a batch, an opt-in per-buyer exposure cap that catches split deals, an opt-in HMAC-keyed audit chain, and an anchor that detects dropped records.
 
 **Still gets through:** two paraphrase attacks (`inj-12`, `inj-13`) that use no trigger words. Pattern screening cannot judge meaning, and I did not tune the patterns to those two strings, because that would only make the score look better. Catching them needs a model-based classifier. The HMAC key and the anchor only help if they are stored outside the database. Run it: `python3 redteam/run_redteam.py . after`. Results are on the dashboard.
 
