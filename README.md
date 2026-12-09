@@ -4,6 +4,8 @@ A crash-safe multi-agent workflow engine. Every step is checkpointed to durable 
 
 **Built by Ramon Cortez, AI Architect.**
 
+**Live dashboard:** https://durable-agent-workflow-web.vercel.app
+
 > **Honest scope.** The engine is real and tested. The agents use a deterministic adapter, so no live model is called and no API key is needed. Latency and cost figures are **modeled**, not measured against a live model. The data is synthetic. The dashboard is a **replay of a real engine run**, not live traffic.
 
 ## What it does
