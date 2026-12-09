@@ -161,7 +161,8 @@ fetch('redteam.json').then(function(r){return r.json();}).then(function(d){
   var h='';d.after.attacks.forEach(function(x){
     var was=b[x.id]&&b[x.id].defended;
     var tag=x.defended?(was?'held':'fixed'):'STILL GETS THROUGH';
-    h+='<div class="ev"><span class="'+(x.defended?'ok':'bad')+'">'+tag+'</span> <span class="mono">'+x.id+'</span> '+x.name+'</div>';
+    var opt={'apr-05':'needs exposure cap enabled','aud-04':'needs HMAC key','aud-05':'needs anchor stored outside the DB','aud-06':'needs HMAC key'}[x.id];
+    h+='<div class="ev"><span class="'+(x.defended?'ok':'bad')+'">'+tag+'</span> <span class="mono">'+x.id+'</span> '+x.name+(opt&&x.defended&&!was?' <span class="warn">('+opt+'; off by default)</span>':'')+'</div>';
   });
   document.getElementById('rtlist').innerHTML=h;
 }).catch(function(){});
