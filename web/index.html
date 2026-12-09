@@ -72,6 +72,12 @@ footer{color:var(--dim);font-size:13px;margin-top:24px}
     </div>
   </div>
 
+  <div class="panel" id="rt">
+    <h2 style="margin:0 0 4px;font-size:18px">Red-team results</h2>
+    <p class="sub" id="rtsub" style="margin:0 0 10px"></p>
+    <div class="list" id="rtlist"></div>
+  </div>
+
   <footer>Built by Ramon Cortez, AI Architect. Every number on this page comes from <span class="mono">trace.json</span>, recorded by the engine in this repository.</footer>
 </div>
 <script>
@@ -148,6 +154,16 @@ footer{color:var(--dim);font-size:13px;margin-top:24px}
     document.getElementById('chainmsg').className='';document.getElementById('chainmsg').textContent='Original records restored.';
   };
 })();
+fetch('redteam.json').then(function(r){return r.json();}).then(function(d){
+  var b={};d.before.attacks.forEach(function(x){b[x.id]=x;});
+  document.getElementById('rtsub').textContent='35 attacks against this engine. Before hardening: '+d.before.defended+' defended. After: '+d.after.defended+' defended. Attacks that still get through are listed, not hidden.';
+  var h='';d.after.attacks.forEach(function(x){
+    var was=b[x.id]&&b[x.id].defended;
+    var tag=x.defended?(was?'held':'fixed'):'STILL GETS THROUGH';
+    h+='<div class="ev"><span class="'+(x.defended?'ok':'bad')+'">'+tag+'</span> <span class="mono">'+x.id+'</span> '+x.name+'</div>';
+  });
+  document.getElementById('rtlist').innerHTML=h;
+}).catch(function(){});
 </script>
 </body>
 </html>

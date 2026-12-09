@@ -1,5 +1,6 @@
 """Durable state: runs, checkpoints and a hash-chained audit log in SQLite."""
 import hashlib
+import hmac
 import json
 import sqlite3
 import time
@@ -31,13 +32,18 @@ CREATE TABLE IF NOT EXISTS audit (
 GENESIS = "0" * 64
 
 
-def _hash(prev, run_id, kind, payload):
-    raw = "|".join([prev, run_id, kind, payload])
-    return hashlib.sha256(raw.encode()).hexdigest()
+def _hash(prev, run_id, kind, payload, key=None):
+    """SHA-256 link. With a secret key the link is an HMAC, so someone who can
+    write the database but does not hold the key cannot forge a valid chain."""
+    raw = "|".join([prev, run_id, kind, payload]).encode()
+    if key:
+        return hmac.new(key, raw, hashlib.sha256).hexdigest()
+    return hashlib.sha256(raw).hexdigest()
 
 
 class Store:
-    def __init__(self, path):
+    def __init__(self, path, hmac_key=None):
+        self.key = hmac_key
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
@@ -51,22 +57,33 @@ class Store:
     def _append(self, run_id, kind, payload):
         body = json.dumps(payload, sort_keys=True)
         prev = self._last_hash()
-        h = _hash(prev, run_id, kind, body)
+        h = _hash(prev, run_id, kind, body, self.key)
         self.db.execute(
             "INSERT INTO audit (run_id, kind, payload, prev, hash, ts) VALUES (?,?,?,?,?,?)",
             (run_id, kind, body, prev, h, time.time()),
         )
         return h
 
-    def verify_chain(self):
-        """Return (ok, first_bad_seq). Detects edited, deleted or reordered rows."""
+    def anchor(self):
+        """The newest record's position and hash. Store it somewhere the database
+        writer cannot reach; it lets verify_chain notice dropped records."""
+        row = self.db.execute("SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
+        return {"seq": row[0], "hash": row[1]} if row else {"seq": 0, "hash": GENESIS}
+
+    def verify_chain(self, anchor=None):
+        """Return (ok, first_bad_seq). Detects edited, deleted or reordered rows.
+        With an anchor taken earlier, also detects records dropped from the end."""
         prev = GENESIS
+        hashes = {}
         for seq, run_id, kind, payload, p, h in self.db.execute(
             "SELECT seq, run_id, kind, payload, prev, hash FROM audit ORDER BY seq"
         ):
-            if p != prev or _hash(prev, run_id, kind, payload) != h:
+            if p != prev or _hash(prev, run_id, kind, payload, self.key) != h:
                 return False, seq
+            hashes[seq] = h
             prev = h
+        if anchor and anchor["seq"] > 0 and hashes.get(anchor["seq"]) != anchor["hash"]:
+            return False, anchor["seq"]
         return True, None
 
     def audit_rows(self, run_id=None):
@@ -91,7 +108,7 @@ class Store:
                 "INSERT INTO runs (id, lead, status, created, updated) VALUES (?,?,?,?,?)",
                 (run_id, json.dumps(lead, sort_keys=True), "running", now, now),
             )
-            self._append(run_id, "run_created", {"lead_id": lead.get("id")})
+            self._append(run_id, "run_created", {"lead_id": lead.get("id") if isinstance(lead, dict) else None})
             self.db.execute("COMMIT")
         except Exception:
             self.db.execute("ROLLBACK")
@@ -108,6 +125,20 @@ class Store:
             "id": row[0], "lead": json.loads(row[1]), "status": row[2], "step_idx": row[3],
             "state": json.loads(row[4]), "sim_ms": row[5], "sim_cost": row[6], "retries": row[7],
         }
+
+    def exposure(self, buyer_domain, exclude_run):
+        """Total deal value already in play for this buyer domain (other runs, not blocked)."""
+        total = 0
+        for rid, lead, status, state in self.db.execute(
+            "SELECT id, lead, status, state FROM runs WHERE id != ? AND status != 'blocked'", (exclude_run,)
+        ):
+            try:
+                email = json.loads(lead).get("email", "")
+                if isinstance(email, str) and email.lower().rsplit("@", 1)[-1] == buyer_domain:
+                    total += int(json.loads(state).get("deal_value", 0))
+            except (ValueError, AttributeError, TypeError):
+                continue
+        return total
 
     def list_runs(self, status=None):
         q = "SELECT id FROM runs"

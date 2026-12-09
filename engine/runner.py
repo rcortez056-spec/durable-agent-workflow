@@ -18,8 +18,10 @@ TERMINAL = {"completed", "escalated", "blocked"}
 
 
 class Runner:
-    def __init__(self, store, adapter, max_retries=3, crash_after=None, crash_mode="after_commit"):
+    def __init__(self, store, adapter, max_retries=3, crash_after=None, crash_mode="after_commit",
+                 aggregate_threshold=None):
         self.store = store
+        self.aggregate_threshold = aggregate_threshold  # optional: cap one buyer's combined open deals
         self.adapter = adapter
         self.max_retries = max_retries
         self.crash_after = crash_after  # kill the process after N committed steps (testing)
@@ -60,12 +62,18 @@ class Runner:
         while idx < len(STEPS):
             agent = STEPS[idx]
 
-            if agent == "book" and guardrails.needs_approval(state) and not state.get("approved"):
-                self.store.commit_step(
-                    run_id, "approval_required",
-                    {"deal_value": state.get("deal_value"), "threshold": guardrails.APPROVAL_THRESHOLD},
-                    status="awaiting_approval", step_idx=idx, state=state)
-                return self.store.get_run(run_id)
+            if agent == "book" and not state.get("approved"):
+                exposure = 0
+                if self.aggregate_threshold is not None:
+                    domain = str(lead.get("email", "")).lower().rsplit("@", 1)[-1]
+                    exposure = self.store.exposure(domain, run_id)
+                if guardrails.needs_approval(state, exposure, self.aggregate_threshold):
+                    self.store.commit_step(
+                        run_id, "approval_required",
+                        {"deal_value": state.get("deal_value"), "open_exposure": exposure,
+                         "threshold": guardrails.APPROVAL_THRESHOLD},
+                        status="awaiting_approval", step_idx=idx, state=state)
+                    return self.store.get_run(run_id)
 
             try:
                 guardrails.check_action(agent, ACTIONS[agent])
@@ -80,6 +88,11 @@ class Runner:
                 try:
                     result, ms, cost = self.adapter.complete(agent, lead, state, run_id, attempt)
                     break
+                except guardrails.GuardrailViolation as v:
+                    self.store.commit_step(
+                        run_id, "guardrail_block", {"rule": v.rule, "detail": v.detail},
+                        status="blocked", step_idx=idx, state=state)
+                    return self.store.get_run(run_id)
                 except TransientError as e:
                     wait = BACKOFF_MS[min(attempt - 1, len(BACKOFF_MS) - 1)]
                     spent = (TIMEOUT_MS if type(e).__name__ == "AgentTimeout" else 200) + wait
@@ -94,6 +107,8 @@ class Runner:
                         {"step": agent, "attempt": attempt, "error": str(e), "backoff_ms": wait},
                         status="running", step_idx=idx, state=state, add_ms=spent, add_retries=1)
 
+            if result is None:
+                return self.store.get_run(run_id)
             self._maybe_crash("before_commit")  # work done, not yet checkpointed
             state.update(result)
             idx += 1

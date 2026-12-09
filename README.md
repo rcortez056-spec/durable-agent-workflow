@@ -54,13 +54,27 @@ Serve `web/` with any static file server to view the dashboard.
 
 ## Tests
 
-The suite covers the happy path, crash recovery by killing a real subprocess both after and before a checkpoint, flaky and always-failing agents, every guardrail, the approval gate, and audit tamper detection for edited and deleted records.
+The suite covers the happy path, crash recovery by killing a real subprocess both after and before a checkpoint, flaky and always-failing agents, every guardrail, the approval gate, and audit tamper detection for edited and deleted records, plus the hardening tests (malformed input, obfuscated injection, split deals, HMAC and anchor).
+
+## Red-team results
+
+`redteam/run_redteam.py` fires 35 attacks at the engine: prompt-injection variants, malformed input, approval-gate evasion, action invariants and audit tampering. It ran against the original engine and again after hardening.
+
+| | Defended |
+|---|---|
+| Before hardening | 14 / 35 |
+| After hardening | 33 / 35 |
+
+Before, four malformed inputs crashed the engine outright and nine injection variants slipped past the screen. Hardening added Unicode and leetspeak normalization, base64 decode-and-scan, strict input schema checks, one bad lead never crashing a batch, an opt-in per-buyer exposure cap that catches split deals, an HMAC-keyed audit chain, and an anchor that detects dropped records.
+
+**Still gets through:** two paraphrase attacks (`inj-12`, `inj-13`) that use no trigger words. Pattern screening cannot judge meaning, and I did not tune the patterns to those two strings, because that would only make the score look better. Catching them needs a model-based classifier. The HMAC key and the anchor only help if they are stored outside the database. Run it: `python3 redteam/run_redteam.py . after`. Results are on the dashboard.
 
 ## Layout
 
 ```
 engine/      store, runner, agents, guardrails, metrics
-tests/       unit and crash-recovery tests
+tests/       unit, crash-recovery and hardening tests
+redteam/     35-attack harness
 web/         replay dashboard and recorded trace
 run_demo.py  end-to-end demo
 ```
