@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Durable Agent Workflow</title>
+<style>
+:root{--bg:#0b0f14;--panel:#121923;--line:#243044;--fg:#e6edf5;--dim:#8a99ad;--ok:#3ddc84;--warn:#ffb020;--bad:#ff5d6c;--acc:#5cc8ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:0 max(16px,env(safe-area-inset-left));padding-block:24px}
+.wrap{max-width:1100px;margin:0 auto}
+h1{font-size:28px;margin:0 0 4px;letter-spacing:-.3px}
+.sub{color:var(--dim);margin:0 0 16px}
+.badge{display:inline-block;border:1px solid var(--warn);color:var(--warn);border-radius:999px;padding:3px 12px;font:12px ui-monospace,Menlo,monospace;margin:0 8px 8px 0}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+.banner{background:#1a1420;border:1px solid #4a2b3a;border-left:4px solid var(--bad);border-radius:8px;padding:12px 16px;margin:16px 0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.kpi b{display:block;font-size:24px;font-family:ui-monospace,Menlo,monospace}
+.kpi span{color:var(--dim);font-size:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:16px 0}
+button{background:#17304a;color:var(--fg);border:1px solid #2c4d6e;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
+button:hover{background:#1d3d5e}
+button.danger{background:#3a1a22;border-color:#6b2c3a}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#chainmsg{margin-top:10px;font-family:ui-monospace,Menlo,monospace;font-size:13px;min-height:20px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.chips button{padding:4px 12px;border-radius:999px;font-size:13px}
+.chips button.on{background:var(--acc);color:#04202e;border-color:var(--acc)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+@media(max-width:800px){.cols{grid-template-columns:minmax(0,1fr)}}
+.list{max-height:460px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.item{display:flex;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);cursor:pointer;font-size:13px}
+.item:hover,.item.sel{background:#16212f}
+.tag{font:12px ui-monospace,Menlo,monospace;padding:1px 8px;border-radius:999px;border:1px solid}
+.t-completed{color:var(--ok);border-color:var(--ok)}.t-escalated{color:var(--warn);border-color:var(--warn)}.t-blocked{color:var(--bad);border-color:var(--bad)}
+.ev{padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px}
+.ev .k{font-family:ui-monospace,Menlo,monospace}
+.ev .h{color:var(--dim);font:11px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.k-step_retry{color:var(--warn)}.k-escalated,.k-guardrail_block{color:var(--bad)}.k-step_done{color:var(--ok)}.k-approval_required,.k-approved{color:var(--acc)}
+.pl{color:var(--dim);overflow-wrap:anywhere}
+footer{color:var(--dim);font-size:13px;margin-top:24px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Durable Agent Workflow</h1>
+  <p class="sub">A crash-safe multi-agent workflow engine: checkpointed state, retries, guardrails, and a tamper-evident audit log.</p>
+  <span class="badge">REPLAY OF A REAL ENGINE RUN</span>
+  <span class="badge">LATENCY AND COST ARE MODELED</span>
+  <span class="badge">NO LIVE MODEL CALLED</span>
+
+  <div class="banner" id="crash"></div>
+  <div class="kpis" id="kpis"></div>
+
+  <div class="panel">
+    <b>Verify the audit log yourself</b>
+    <p class="sub" style="margin:4px 0 10px">Your browser recomputes every SHA-256 link in the chain. Edit one record and see exactly where it breaks.</p>
+    <div class="row">
+      <button id="verify">Verify chain</button>
+      <button id="tamper" class="danger">Tamper with one record</button>
+      <button id="reset">Restore original</button>
+    </div>
+    <div id="chainmsg"></div>
+  </div>
+
+  <div class="panel">
+    <div class="row chips" id="chips"></div>
+    <div class="cols" style="margin-top:12px">
+      <div><div class="list" id="runs"></div></div>
+      <div><div class="list" id="timeline"><div class="ev pl">Select a run to see its audit trail.</div></div></div>
+    </div>
+  </div>
+
+  <footer>Built by Ramon Cortez, AI Architect. Every number on this page comes from <span class="mono">trace.json</span>, recorded by the engine in this repository.</footer>
+</div>
+<script>
+(function(){
+  var T=null, audit=[], filter='all', selected=null;
+  function el(t,c,txt){var e=document.createElement(t);if(c)e.className=c;if(txt!==undefined)e.textContent=txt;return e;}
+  function pct(x){return (x*100).toFixed(1)+'%';}
+
+  fetch('trace.json').then(function(r){return r.json();}).then(function(t){
+    T=t; audit=JSON.parse(JSON.stringify(t.audit)); render();
+  }).catch(function(){document.getElementById('crash').textContent='Could not load trace.json.';});
+
+  function render(){
+    var m=T.metrics, c=T.crash;
+    document.getElementById('crash').textContent=
+      'The worker process was hard-killed (exit '+c.exit_code+') after '+c.after_committed_steps+
+      ' committed steps, with '+c.started_at_crash+' runs started and '+c.completed_at_crash+
+      ' completed. A new process restarted from the database and finished all '+m.runs+' runs without redoing completed work.';
+    var k=[['Runs',m.runs],['Completed',pct(m.completion_rate)],['Escalated to human',m.by_status.escalated||0],
+      ['Blocked by guardrails',m.blocked_by_guardrails],['Booking rate',pct(m.booking_rate)],['Retries',m.total_retries],
+      ['Modeled p50',(m.modeled_p50_ms/1000).toFixed(1)+'s'],['Modeled p95',(m.modeled_p95_ms/1000).toFixed(1)+'s'],
+      ['Modeled cost / completed','$'+m.modeled_cost_per_completed_usd.toFixed(4)]];
+    var box=document.getElementById('kpis'); box.textContent='';
+    k.forEach(function(x){var d=el('div','kpi');d.appendChild(el('b','',String(x[1])));d.appendChild(el('span','',x[0]));box.appendChild(d);});
+    var ch=document.getElementById('chips'); ch.textContent='';
+    ['all','completed','escalated','blocked'].forEach(function(s){
+      var b=el('button',s===filter?'on':'',s);b.onclick=function(){filter=s;render();};ch.appendChild(b);});
+    var list=document.getElementById('runs'); list.textContent='';
+    T.runs.filter(function(r){return filter==='all'||r.status===filter;}).forEach(function(r){
+      var it=el('div','item'+(r.id===selected?' sel':''));
+      var left=el('span','',r.lead.id+'  '+r.lead.company);
+      var right=el('span','tag t-'+r.status,r.status);
+      it.appendChild(left);it.appendChild(right);
+      it.onclick=function(){selected=r.id;render();showRun(r.id);};
+      list.appendChild(it);});
+    if(selected)showRun(selected);
+  }
+
+  function showRun(id){
+    var tl=document.getElementById('timeline'); tl.textContent='';
+    audit.filter(function(a){return a.run_id===id;}).forEach(function(a){
+      var e=el('div','ev');
+      e.appendChild(el('span','k k-'+a.kind,'#'+a.seq+'  '+a.kind));
+      e.appendChild(el('div','pl',JSON.stringify(a.payload)));
+      e.appendChild(el('div','h',a.hash));
+      tl.appendChild(e);});
+  }
+
+  async function sha(s){
+    var buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));
+    return Array.from(new Uint8Array(buf)).map(function(b){return b.toString(16).padStart(2,'0');}).join('');
+  }
+  async function verify(){
+    var msg=document.getElementById('chainmsg'); msg.className=''; msg.textContent='Verifying...';
+    if(!window.crypto||!crypto.subtle){msg.className='warn';msg.textContent='This browser blocks crypto.subtle here. Open the page over https.';return;}
+    var prev='0'.repeat(64);
+    for(var i=0;i<audit.length;i++){
+      var a=audit[i];
+      var h=await sha([prev,a.run_id,a.kind,a.raw].join('|'));
+      if(a.prev!==prev||h!==a.hash){msg.className='bad';msg.textContent='FAIL: chain broken at record #'+a.seq+' ('+a.kind+'). Every later record is now untrustworthy.';return;}
+      prev=h;}
+    msg.className='ok';msg.textContent='PASS: all '+audit.length+' records verified. No record was edited, removed or reordered.';
+  }
+  document.getElementById('verify').onclick=verify;
+  document.getElementById('tamper').onclick=function(){
+    var i=Math.floor(audit.length/2);
+    audit[i].raw=audit[i].raw.replace(/"[^"]*"\s*\}\s*$/,'"tampered"}');
+    if(audit[i].raw===T.audit[i].raw)audit[i].raw=audit[i].raw+' ';
+    document.getElementById('chainmsg').className='warn';
+    document.getElementById('chainmsg').textContent='Record #'+audit[i].seq+' edited in memory. Click Verify chain.';
+  };
+  document.getElementById('reset').onclick=function(){
+    audit=JSON.parse(JSON.stringify(T.audit));
+    document.getElementById('chainmsg').className='';document.getElementById('chainmsg').textContent='Original records restored.';
+  };
+})();
+</script>
+</body>
+</html>
