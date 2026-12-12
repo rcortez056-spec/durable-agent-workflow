@@ -1,5 +1,7 @@
 # Durable Agent Workflow
 
+![tests](https://github.com/rcortez056-spec/durable-agent-workflow/actions/workflows/tests.yml/badge.svg)
+
 A crash-safe multi-agent workflow engine. Every step is checkpointed to durable storage, failures are retried and escalated, risky actions are gated, and every decision is written to a tamper-evident audit log.
 
 **Built by Ramon Cortez, AI Architect.**
