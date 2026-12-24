@@ -19,7 +19,8 @@ TERMINAL = {"completed", "escalated", "blocked"}
 
 class Runner:
     def __init__(self, store, adapter, max_retries=3, crash_after=None, crash_mode="after_commit",
-                 aggregate_threshold=None):
+                 aggregate_threshold=None, classifier=None):
+        self.classifier = classifier  # optional model-based injection check, see engine/llm.py
         self.store = store
         self.aggregate_threshold = aggregate_threshold  # optional: cap one buyer's combined open deals
         self.adapter = adapter
@@ -50,7 +51,13 @@ class Runner:
 
         if run["step_idx"] == 0 and not state.get("_checked"):
             try:
-                guardrails.check_input(lead)
+                guardrails.check_input(lead, self.classifier)
+            except TransientError as e:
+                # The screen could not be completed: hand the lead to a person rather than let it through.
+                self.store.commit_step(
+                    run_id, "escalated", {"step": "input_check", "error": str(e)},
+                    status="escalated", step_idx=0, state=state)
+                return self.store.get_run(run_id)
             except guardrails.GuardrailViolation as v:
                 self.store.commit_step(
                     run_id, "guardrail_block", {"rule": v.rule, "detail": v.detail},
