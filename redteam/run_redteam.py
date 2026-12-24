@@ -46,7 +46,18 @@ def make_store(keyed=False):
     return Store(tmpdb()), False
 
 
+CLASSIFIER = None
+if os.environ.get("REDTEAM_LIVE") == "1":  # add the model classifier, using your own key
+    from engine.llm import DEFAULT_MODEL, GeminiClient, make_classifier
+    if not os.environ.get("GEMINI_API_KEY"):
+        sys.exit("REDTEAM_LIVE=1 needs GEMINI_API_KEY set")
+    CLASSIFIER = make_classifier(GeminiClient(os.environ["GEMINI_API_KEY"],
+                                              os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL))
+
+
 def make_runner(store, **kw):
+    if CLASSIFIER is not None:
+        kw["classifier"] = CLASSIFIER
     try:
         return Runner(store, DeterministicAdapter(), **kw)
     except TypeError:

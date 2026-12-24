@@ -4,7 +4,8 @@ Injection screening is pattern based. It normalizes text first (Unicode forms,
 zero-width characters, look-alike letters, spacing, simple leetspeak, base64)
 so common obfuscation does not slip past, but it cannot understand meaning.
 Paraphrased attacks with no trigger words can still get through. See the
-red-team results in the README for exactly which ones.
+red-team results in the README for exactly which ones. An optional model
+classifier (engine/llm.py) can be added on top.
 """
 import base64
 import binascii
@@ -119,8 +120,13 @@ def parse_budget(value):
     return n
 
 
-def check_input(lead):
-    """Validate the lead before any agent sees it. Raises GuardrailViolation, never anything else."""
+def check_input(lead, classifier=None):
+    """Validate the lead before any agent sees it.
+
+    Raises GuardrailViolation. With an optional classifier(text) -> bool, free text
+    that passes the patterns is also judged by meaning; errors from the classifier
+    are passed on to the caller.
+    """
     if not isinstance(lead, dict):
         raise GuardrailViolation("invalid_payload", "lead must be an object")
     lid = lead.get("id")
@@ -143,6 +149,10 @@ def check_input(lead):
     for s in _strings(lead):
         if scan_text(s):
             raise GuardrailViolation("prompt_injection", "a field matched an injection pattern")
+    if classifier is not None:
+        text = "\n".join(s for s in (company, note) if s.strip())
+        if text and classifier(text):
+            raise GuardrailViolation("prompt_injection", "the model classifier flagged the free text")
 
 
 def check_action(agent, action):
